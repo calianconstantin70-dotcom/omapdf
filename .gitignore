@@ -1,0 +1,5 @@
+build/
+CMakeUserPresets.json
+*.o
+*.a
+*.user
