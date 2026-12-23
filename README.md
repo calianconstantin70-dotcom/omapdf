@@ -19,3 +19,14 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 ninja -C build
 ctest --test-dir build --output-on-failure
 ```
+
+## Capturi de Ecran (OmaTools / OmaImage Dark Studio UI)
+
+### Ecran Principal (Română — Fără Document Deschis)
+![OmaPDF Welcome RO](assets/screenshots/omapdf-welcome-ro.png)
+
+### Studio Activ & Editare PDF (Română)
+![OmaPDF Studio RO](assets/screenshots/omapdf-studio-ro.png)
+
+### Comutare Instantanee în Engleză (EN)
+![OmaPDF Studio EN](assets/screenshots/omapdf-studio-en.png)

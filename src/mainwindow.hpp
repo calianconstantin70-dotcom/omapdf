@@ -13,12 +13,15 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMainWindow>
+#include <QMenuBar>
 #include <QPdfBookmarkModel>
 #include <QPdfDocument>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSlider>
+#include <QSpinBox>
+#include <QStackedWidget>
 #include <QTabWidget>
 #include <QToolBar>
 #include <QToolButton>
@@ -72,12 +75,14 @@ private slots:
 private:
     void buildUi();
     void buildMenus();
+    void buildContextOptionsBar(QWidget *parentLayoutHost);
     void buildLeftToolbar();
     void buildNavigationDock();
     void buildRightStudioDock();
     void retranslateUi();
     void refreshLeftPanels();
     void refreshRightStatus();
+    void syncContextToolInfo();
     void reloadTabDocument(OpenPdfTab *tab);
     OpenPdfTab *currentTab() const;
     QIcon svgIcon(const QString &name, const QString &hex) const;
@@ -88,7 +93,7 @@ private:
     ThemeLive *m_theme = nullptr;
     QList<OpenPdfTab *> m_tabs;
 
-    // Top studio bar & workspaces
+    // Unified OmaImage-style AppTitleBar (logo + menus + workspace tabs + actions)
     QMenuBar *m_menuBar = nullptr;
     QMenu *m_mFile = nullptr;
     QMenu *m_mEdit = nullptr;
@@ -97,7 +102,6 @@ private:
     QMenu *m_mAi = nullptr;
     QMenu *m_mHelp = nullptr;
 
-    QTabWidget *m_docTabs = nullptr;
     QPushButton *m_wsRead = nullptr;
     QPushButton *m_wsAnnotate = nullptr;
     QPushButton *m_wsOrganize = nullptr;
@@ -105,12 +109,37 @@ private:
     QButtonGroup *m_wsGroup = nullptr;
     QPushButton *m_btnLang = nullptr;
     QPushButton *m_btnAiSetup = nullptr;
+
+    // OmaImage ContextOptionsBar (tool readout + quick width/opacity + page nav + zoom)
+    QWidget *m_optionsBar = nullptr;
+    QLabel *m_ctxToolIcon = nullptr;
+    QLabel *m_ctxToolName = nullptr;
+    QLabel *m_ctxWidthLbl = nullptr;
+    QSpinBox *m_ctxWidthSpin = nullptr;
+    QPushButton *m_ctxPrevPg = nullptr;
+    QPushButton *m_ctxNextPg = nullptr;
+    QPushButton *m_ctxRotL = nullptr;
+    QPushButton *m_ctxRotR = nullptr;
+    QPushButton *m_ctxFit = nullptr;
+    QPushButton *m_ctx100 = nullptr;
     QComboBox *m_zoomBox = nullptr;
 
-    // Left vertical tools
+    // Center pasteboard stack (EmptyState <-> Document tabs)
+    QStackedWidget *m_centerStack = nullptr;
+    QWidget *m_emptyState = nullptr;
+    QLabel *m_emptyTitle = nullptr;
+    QLabel *m_emptyDesc = nullptr;
+    QPushButton *m_emptyOpenBtn = nullptr;
+    QPushButton *m_emptyMergeBtn = nullptr;
+    QPushButton *m_emptyAiBtn = nullptr;
+    QTabWidget *m_docTabs = nullptr;
+
+    // Left vertical ToolDock + swatch indicator
     QToolBar *m_leftBar = nullptr;
     QButtonGroup *m_toolGroup = nullptr;
     QVector<QToolButton *> m_toolButtons;
+    QPushButton *m_dockSwatchBtn = nullptr;
+    QColor m_activeStrokeColor{QStringLiteral("#22c55e")};
 
     // Left detachable dock (Miniaturi / Cuprins / Găsire)
     QDockWidget *m_navDock = nullptr;
@@ -149,8 +178,10 @@ private:
     QPlainTextEdit *m_aiOutput = nullptr;
     QPushButton *m_btnCopyAi = nullptr;
 
-    // Bottom status bar labels
+    // Bottom status bar labels (DocumentStatusBar.qml match)
     QLabel *m_stZoom = nullptr;
+    QPushButton *m_stFitBtn = nullptr;
+    QPushButton *m_st100Btn = nullptr;
     QLabel *m_stPage = nullptr;
     QLabel *m_stSize = nullptr;
     QLabel *m_stMsg = nullptr;

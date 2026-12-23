@@ -14,6 +14,7 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -27,10 +28,20 @@
 #include <QShortcut>
 #include <QStatusBar>
 #include <QSvgRenderer>
+#include <QTabBar>
 #include <QVBoxLayout>
-#include <QtConcurrent/QtConcurrent>
 
 namespace omapdf {
+
+namespace {
+QFrame *makeVDivider(QWidget *parent) {
+    auto *line = new QFrame(parent);
+    line->setFrameShape(QFrame::NoFrame);
+    line->setFixedSize(1, 16);
+    line->setStyleSheet(QStringLiteral("background-color: #293241;"));
+    return line;
+}
+} // namespace
 
 MainWindow::MainWindow(const QStringList &initialFiles, QWidget *parent)
     : QMainWindow(parent), m_ai(new AiClient(this)), m_theme(new ThemeLive({}, this)) {
@@ -45,6 +56,7 @@ MainWindow::MainWindow(const QStringList &initialFiles, QWidget *parent)
 
     buildUi();
     retranslateUi();
+    syncContextToolInfo();
 
     connect(m_ai, &AiClient::responseReady, this, [this](const QString &res) {
         m_aiOutput->setPlainText(res);
@@ -87,33 +99,41 @@ QIcon MainWindow::svgIcon(const QString &name, const QString &hex) const {
 }
 
 void MainWindow::buildUi() {
-    m_menuBar = menuBar();
-    buildMenus();
-    buildLeftToolbar();
-    buildNavigationDock();
-    buildRightStudioDock();
+    setMenuBar(nullptr);
 
-    auto *central = new QWidget(this);
-    auto *vbox = new QVBoxLayout(central);
-    vbox->setContentsMargins(0, 0, 0, 0);
-    vbox->setSpacing(0);
+    // ── Unificat OmaImage AppTitleBar + ContextOptionsBar sus ─────────────
+    auto *headerHost = new QWidget(this);
+    auto *headerCol = new QVBoxLayout(headerHost);
+    headerCol->setContentsMargins(0, 0, 0, 0);
+    headerCol->setSpacing(0);
 
-    // Top studio bar (identică cu OmaImage header bar)
-    auto *topBar = new QWidget(this);
+    // 1. AppTitleBar (hTitleBar = 32px, identic OmaImage AppTitleBar.qml)
+    auto *topBar = new QWidget(headerHost);
     topBar->setObjectName(QStringLiteral("topStudioBar"));
-    topBar->setFixedHeight(42);
+    topBar->setFixedHeight(32);
     auto *th = new QHBoxLayout(topBar);
     th->setContentsMargins(10, 0, 10, 0);
     th->setSpacing(6);
 
-    auto *brandLbl = new QLabel(QStringLiteral("<b style='color:#22c55e'>●</b> <b>OmaPDF</b>"));
-    brandLbl->setStyleSheet(QStringLiteral("font-size:13px; letter-spacing:0.3px;"));
+    auto *logoLbl = new QLabel(topBar);
+    logoLbl->setPixmap(svgIcon(QStringLiteral("document"), QStringLiteral("#3b82f6")).pixmap(17, 17));
+    auto *brandLbl = new QLabel(QStringLiteral("OmaPDF"), topBar);
+    brandLbl->setStyleSheet(QStringLiteral("font-size:12px; font-weight:600; color:#E7EDF7;"));
+    th->addWidget(logoLbl);
     th->addWidget(brandLbl);
+
+    m_menuBar = new QMenuBar(topBar);
+    m_menuBar->setObjectName(QStringLiteral("inlineMenuBar"));
+    m_menuBar->setNativeMenuBar(false);
+    buildMenus();
+    th->addSpacing(8);
+    th->addWidget(m_menuBar);
+
     th->addStretch(1);
 
     m_wsGroup = new QButtonGroup(this);
-    auto makeWsBtn = [this](const QString &name) {
-        auto *b = new QPushButton(name);
+    auto makeWsBtn = [this, topBar](const QString &name) {
+        auto *b = new QPushButton(name, topBar);
         b->setObjectName(QStringLiteral("wsTab"));
         b->setCheckable(true);
         m_wsGroup->addButton(b);
@@ -130,39 +150,132 @@ void MainWindow::buildUi() {
     th->addWidget(m_wsAi);
     th->addStretch(1);
 
-    m_zoomBox = new QComboBox(this);
-    m_zoomBox->addItems({QStringLiteral("50%"), QStringLiteral("75%"), QStringLiteral("100%"), QStringLiteral("125%"), QStringLiteral("150%"), QStringLiteral("200%"), QStringLiteral("Fit")});
-    m_zoomBox->setCurrentText(QStringLiteral("100%"));
-    m_zoomBox->setFixedWidth(84);
-
-    m_btnLang = new QPushButton(QStringLiteral("RO / EN"));
+    m_btnAiSetup = new QPushButton(QStringLiteral("AI Config"), topBar);
+    m_btnAiSetup->setObjectName(QStringLiteral("accentAi"));
+    m_btnLang = new QPushButton(QStringLiteral("RO / EN"), topBar);
     m_btnLang->setObjectName(QStringLiteral("accentGreen"));
-    m_btnAiSetup = new QPushButton(QStringLiteral("AI Config"));
-    m_btnAiSetup->setObjectName(QStringLiteral("accentBlue"));
-
-    th->addWidget(m_zoomBox);
     th->addWidget(m_btnAiSetup);
     th->addWidget(m_btnLang);
-    vbox->addWidget(topBar);
+    headerCol->addWidget(topBar);
 
-    m_docTabs = new QTabWidget(this);
+    // 2. ContextOptionsBar (hOptionsBar = 32px, identic ContextOptionsBar.qml)
+    buildContextOptionsBar(headerHost);
+    headerCol->addWidget(m_optionsBar);
+
+    setMenuWidget(headerHost);
+
+    buildLeftToolbar();
+    buildNavigationDock();
+    buildRightStudioDock();
+
+    // ── Centru: Pasteboard #0B0E13 cu EmptyState sau Tab-uri Document ────
+    auto *central = new QWidget(this);
+    auto *vbox = new QVBoxLayout(central);
+    vbox->setContentsMargins(0, 0, 0, 0);
+    vbox->setSpacing(0);
+
+    m_centerStack = new QStackedWidget(central);
+
+    // EmptyState identic cu src/qml/ui/EmptyState.qml + DocumentArea.qml
+    m_emptyState = new QWidget(m_centerStack);
+    m_emptyState->setObjectName(QStringLiteral("emptyStateCanvas"));
+    auto *evb = new QVBoxLayout(m_emptyState);
+    evb->setAlignment(Qt::AlignCenter);
+    evb->setSpacing(8);
+
+    auto *emptyIcon = new QLabel(m_emptyState);
+    emptyIcon->setPixmap(svgIcon(QStringLiteral("document"), QStringLiteral("#727E90")).pixmap(34, 34));
+    emptyIcon->setAlignment(Qt::AlignCenter);
+
+    m_emptyTitle = new QLabel(m_emptyState);
+    m_emptyTitle->setAlignment(Qt::AlignCenter);
+    m_emptyTitle->setStyleSheet(QStringLiteral("font-size:13px; font-weight:600; color:#A7B1C1;"));
+
+    m_emptyDesc = new QLabel(m_emptyState);
+    m_emptyDesc->setAlignment(Qt::AlignCenter);
+    m_emptyDesc->setWordWrap(true);
+    m_emptyDesc->setMaximumWidth(340);
+    m_emptyDesc->setStyleSheet(QStringLiteral("font-size:11px; color:#727E90;"));
+
+    auto *emptyActions = new QHBoxLayout();
+    emptyActions->setAlignment(Qt::AlignCenter);
+    emptyActions->setSpacing(6);
+    m_emptyOpenBtn = new QPushButton(m_emptyState);
+    m_emptyMergeBtn = new QPushButton(m_emptyState);
+    m_emptyMergeBtn->setObjectName(QStringLiteral("flatLink"));
+    m_emptyAiBtn = new QPushButton(m_emptyState);
+    m_emptyAiBtn->setObjectName(QStringLiteral("flatLink"));
+    emptyActions->addWidget(m_emptyOpenBtn);
+    emptyActions->addWidget(m_emptyMergeBtn);
+    emptyActions->addWidget(m_emptyAiBtn);
+
+    evb->addWidget(emptyIcon);
+    evb->addWidget(m_emptyTitle);
+    evb->addWidget(m_emptyDesc);
+    evb->addSpacing(4);
+    evb->addLayout(emptyActions);
+
+    m_docTabs = new QTabWidget(m_centerStack);
     m_docTabs->setTabsClosable(true);
     m_docTabs->setMovable(true);
-    vbox->addWidget(m_docTabs, 1);
+    m_docTabs->setDocumentMode(true);
+    m_docTabs->tabBar()->setObjectName(QStringLiteral("docTabBar"));
+
+    m_centerStack->addWidget(m_emptyState);
+    m_centerStack->addWidget(m_docTabs);
+    m_centerStack->setCurrentWidget(m_emptyState);
+
+    vbox->addWidget(m_centerStack, 1);
     setCentralWidget(central);
 
-    // Status bar jos (identică cu DocumentStatusBar.qml din OmaImage)
+    // ── Status bar jos (hStatusBar = 24px, identic DocumentStatusBar.qml) ──
     m_stZoom = new QLabel(QStringLiteral("100%"));
+    m_stZoom->setStyleSheet(QStringLiteral("font-family:'Inter','Noto Sans Mono',monospace; color:#E7EDF7;"));
+    m_stFitBtn = new QPushButton(QStringLiteral("Fit"));
+    m_stFitBtn->setObjectName(QStringLiteral("flatLink"));
+    m_stFitBtn->setFixedHeight(18);
+    m_st100Btn = new QPushButton(QStringLiteral("100%"));
+    m_st100Btn->setObjectName(QStringLiteral("flatLink"));
+    m_st100Btn->setFixedHeight(18);
     m_stPage = new QLabel(QStringLiteral("0 / 0"));
     m_stSize = new QLabel(QStringLiteral("—"));
     m_stMsg = new QLabel(QStringLiteral("Pregătit"));
+    m_stMsg->setStyleSheet(QStringLiteral("color:#727E90;"));
+
     statusBar()->addWidget(m_stZoom);
+    statusBar()->addWidget(m_stFitBtn);
+    statusBar()->addWidget(m_st100Btn);
+    statusBar()->addWidget(makeVDivider(statusBar()));
     statusBar()->addWidget(m_stPage);
+    statusBar()->addWidget(makeVDivider(statusBar()));
     statusBar()->addWidget(m_stSize);
     statusBar()->addPermanentWidget(m_stMsg);
 
+    connect(m_emptyOpenBtn, &QPushButton::clicked, this, &MainWindow::openPdfDialog);
+    connect(m_emptyMergeBtn, &QPushButton::clicked, this, &MainWindow::mergePdfsAction);
+    connect(m_emptyAiBtn, &QPushButton::clicked, this, &MainWindow::openAiSetup);
     connect(m_btnLang, &QPushButton::clicked, this, &MainWindow::toggleLanguage);
     connect(m_btnAiSetup, &QPushButton::clicked, this, &MainWindow::openAiSetup);
+
+    auto applyFitZoom = [this]() {
+        m_zoomBox->setCurrentText(QStringLiteral("Fit"));
+        auto *tab = currentTab();
+        if (!tab) return;
+        const QSizeF pts = tab->doc->pagePointSize(tab->canvas->currentPage());
+        if (pts.width() > 0) {
+            const qreal avail = std::max(300, tab->scroll->viewport()->width() - 48);
+            tab->canvas->setZoomFactor(avail / (pts.width() * 96.0 / 72.0));
+        }
+    };
+    auto apply100Zoom = [this]() {
+        m_zoomBox->setCurrentText(QStringLiteral("100%"));
+        if (auto *tab = currentTab()) tab->canvas->setZoomFactor(1.0);
+    };
+    connect(m_stFitBtn, &QPushButton::clicked, this, applyFitZoom);
+    connect(m_st100Btn, &QPushButton::clicked, this, apply100Zoom);
+    connect(m_ctxFit, &QPushButton::clicked, this, applyFitZoom);
+    connect(m_ctx100, &QPushButton::clicked, this, apply100Zoom);
+
     connect(m_zoomBox, &QComboBox::currentTextChanged, this, [this](const QString &txt) {
         auto *tab = currentTab();
         if (!tab) return;
@@ -186,10 +299,12 @@ void MainWindow::buildUi() {
         OpenPdfTab *t = m_tabs.takeAt(idx);
         m_docTabs->removeTab(idx);
         delete t;
+        if (m_tabs.isEmpty()) m_centerStack->setCurrentWidget(m_emptyState);
         refreshLeftPanels();
         refreshRightStatus();
     });
     connect(m_docTabs, &QTabWidget::currentChanged, this, [this](int) {
+        m_centerStack->setCurrentWidget(m_tabs.isEmpty() ? m_emptyState : static_cast<QWidget *>(m_docTabs));
         refreshLeftPanels();
         refreshRightStatus();
     });
@@ -197,10 +312,12 @@ void MainWindow::buildUi() {
     connect(m_wsRead, &QPushButton::clicked, this, [this]() {
         if (auto *t = currentTab()) t->canvas->setToolMode(ToolMode::SelectText);
         if (!m_toolButtons.isEmpty()) m_toolButtons[0]->setChecked(true);
+        syncContextToolInfo();
     });
     connect(m_wsAnnotate, &QPushButton::clicked, this, [this]() {
         if (auto *t = currentTab()) t->canvas->setToolMode(ToolMode::Highlight);
         if (m_toolButtons.size() > 2) m_toolButtons[2]->setChecked(true);
+        syncContextToolInfo();
     });
     connect(m_wsOrganize, &QPushButton::clicked, this, [this]() {
         m_navDock->show();
@@ -210,6 +327,77 @@ void MainWindow::buildUi() {
         m_studioDock->show();
         if (auto *t = currentTab()) t->canvas->setToolMode(ToolMode::AiErase);
         if (m_toolButtons.size() > 9) m_toolButtons[9]->setChecked(true);
+        syncContextToolInfo();
+    });
+}
+
+void MainWindow::buildContextOptionsBar(QWidget *parentHost) {
+    m_optionsBar = new QWidget(parentHost);
+    m_optionsBar->setObjectName(QStringLiteral("contextOptionsBar"));
+    m_optionsBar->setFixedHeight(32);
+
+    auto *oh = new QHBoxLayout(m_optionsBar);
+    oh->setContentsMargins(10, 0, 10, 0);
+    oh->setSpacing(8);
+
+    m_ctxToolIcon = new QLabel(m_optionsBar);
+    m_ctxToolName = new QLabel(QStringLiteral("Selectare Text"), m_optionsBar);
+    m_ctxToolName->setStyleSheet(QStringLiteral("font-weight:600; color:#E7EDF7;"));
+    oh->addWidget(m_ctxToolIcon);
+    oh->addWidget(m_ctxToolName);
+    oh->addWidget(makeVDivider(m_optionsBar));
+
+    m_ctxWidthLbl = new QLabel(QStringLiteral("Grosime:"), m_optionsBar);
+    m_ctxWidthLbl->setStyleSheet(QStringLiteral("color:#A7B1C1; font-size:11px;"));
+    m_ctxWidthSpin = new QSpinBox(m_optionsBar);
+    m_ctxWidthSpin->setRange(1, 32);
+    m_ctxWidthSpin->setValue(4);
+    m_ctxWidthSpin->setSuffix(QStringLiteral(" px"));
+    m_ctxWidthSpin->setFixedHeight(22);
+    m_ctxWidthSpin->setFixedWidth(72);
+    oh->addWidget(m_ctxWidthLbl);
+    oh->addWidget(m_ctxWidthSpin);
+    oh->addWidget(makeVDivider(m_optionsBar));
+
+    m_ctxPrevPg = new QPushButton(QStringLiteral("‹"), m_optionsBar);
+    m_ctxPrevPg->setFixedSize(24, 22);
+    m_ctxNextPg = new QPushButton(QStringLiteral("›"), m_optionsBar);
+    m_ctxNextPg->setFixedSize(24, 22);
+    m_ctxRotL = new QPushButton(QStringLiteral("↶ 90°"), m_optionsBar);
+    m_ctxRotL->setFixedHeight(22);
+    m_ctxRotR = new QPushButton(QStringLiteral("↷ 90°"), m_optionsBar);
+    m_ctxRotR->setFixedHeight(22);
+    oh->addWidget(m_ctxPrevPg);
+    oh->addWidget(m_ctxNextPg);
+    oh->addWidget(m_ctxRotL);
+    oh->addWidget(m_ctxRotR);
+
+    oh->addStretch(1);
+
+    m_ctxFit = new QPushButton(QStringLiteral("Potrivire"), m_optionsBar);
+    m_ctxFit->setFixedHeight(22);
+    m_ctx100 = new QPushButton(QStringLiteral("100%"), m_optionsBar);
+    m_ctx100->setFixedHeight(22);
+    m_zoomBox = new QComboBox(m_optionsBar);
+    m_zoomBox->addItems({QStringLiteral("50%"), QStringLiteral("75%"), QStringLiteral("100%"),
+                         QStringLiteral("125%"), QStringLiteral("150%"), QStringLiteral("200%"), QStringLiteral("Fit")});
+    m_zoomBox->setCurrentText(QStringLiteral("100%"));
+    m_zoomBox->setFixedSize(78, 22);
+    oh->addWidget(m_ctxFit);
+    oh->addWidget(m_ctx100);
+    oh->addWidget(m_zoomBox);
+
+    connect(m_ctxPrevPg, &QPushButton::clicked, this, [this]() {
+        if (auto *t = currentTab()) t->canvas->setCurrentPage(std::max(0, t->canvas->currentPage() - 1));
+    });
+    connect(m_ctxNextPg, &QPushButton::clicked, this, [this]() {
+        if (auto *t = currentTab()) t->canvas->setCurrentPage(std::min(t->doc->pageCount() - 1, t->canvas->currentPage() + 1));
+    });
+    connect(m_ctxRotL, &QPushButton::clicked, this, [this]() { rotateCurrentPage(-90); });
+    connect(m_ctxRotR, &QPushButton::clicked, this, [this]() { rotateCurrentPage(90); });
+    connect(m_ctxWidthSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
+        if (m_sldWidth && m_sldWidth->value() != v) m_sldWidth->setValue(v);
+        if (auto *t = currentTab()) t->canvas->setStrokeWidth(v);
     });
 }
 
@@ -226,7 +414,8 @@ void MainWindow::buildLeftToolbar() {
     m_leftBar = new QToolBar(this);
     m_leftBar->setObjectName(QStringLiteral("leftTools"));
     m_leftBar->setMovable(false);
-    m_leftBar->setIconSize(QSize(20, 20));
+    m_leftBar->setFixedWidth(36);
+    m_leftBar->setIconSize(QSize(16, 16));
     addToolBar(Qt::LeftToolBarArea, m_leftBar);
 
     m_toolGroup = new QButtonGroup(this);
@@ -239,7 +428,8 @@ void MainWindow::buildLeftToolbar() {
     for (int i = 0; i < names.size(); ++i) {
         auto *btn = new QToolButton(this);
         btn->setCheckable(true);
-        btn->setIcon(svgIcon(names[i], QStringLiteral("#cbd5e1")));
+        btn->setFixedSize(26, 26);
+        btn->setIcon(svgIcon(names[i], QStringLiteral("#A7B1C1")));
         if (i == 0) btn->setChecked(true);
         m_toolGroup->addButton(btn, i);
         m_leftBar->addWidget(btn);
@@ -247,7 +437,23 @@ void MainWindow::buildLeftToolbar() {
         if (i == 1 || i == 7) m_leftBar->addSeparator();
     }
 
+    m_leftBar->addSeparator();
+    m_dockSwatchBtn = new QPushButton(m_leftBar);
+    m_dockSwatchBtn->setFixedSize(22, 22);
+    m_dockSwatchBtn->setStyleSheet(QStringLiteral("background:#22c55e; border:1px solid #3A4658; border-radius:3px; min-height:20px; padding:0px;"));
+    m_leftBar->addWidget(m_dockSwatchBtn);
+
+    connect(m_dockSwatchBtn, &QPushButton::clicked, this, [this]() {
+        const QColor c = QColorDialog::getColor(m_activeStrokeColor, this);
+        if (c.isValid()) {
+            m_activeStrokeColor = c;
+            m_dockSwatchBtn->setStyleSheet(QStringLiteral("background:%1; border:1px solid #3A4658; border-radius:3px; min-height:20px; padding:0px;").arg(c.name()));
+            if (auto *t = currentTab()) t->canvas->setStrokeColor(c);
+        }
+    });
+
     connect(m_toolGroup, &QButtonGroup::idClicked, this, [this](int id) {
+        syncContextToolInfo();
         if (auto *t = currentTab()) {
             t->canvas->setToolMode(static_cast<ToolMode>(id));
         } else if (id == static_cast<int>(ToolMode::Signature)) {
@@ -260,6 +466,7 @@ void MainWindow::buildLeftToolbar() {
 void MainWindow::buildNavigationDock() {
     m_navDock = new QDockWidget(this);
     m_navDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+    m_navDock->setFeatures(QDockWidget::DockWidgetClosable);
     m_navDock->setMinimumWidth(240);
     auto *wrap = new QWidget(this);
     wrap->setObjectName(QStringLiteral("panelSurface"));
@@ -267,18 +474,20 @@ void MainWindow::buildNavigationDock() {
     vb->setContentsMargins(6, 6, 6, 6);
 
     m_navTabs = new QTabWidget(this);
+    m_navTabs->setObjectName(QStringLiteral("dockSubTabs"));
+
     // 1. Thumbnails (drag & drop reorderable)
     auto *thumbPage = new QWidget(this);
     auto *tl = new QVBoxLayout(thumbPage);
     tl->setContentsMargins(4, 4, 4, 4);
     m_thumbList = new QListWidget(this);
     m_thumbList->setViewMode(QListView::IconMode);
-    m_thumbList->setIconSize(QSize(145, 195));
+    m_thumbList->setIconSize(QSize(136, 185));
     m_thumbList->setResizeMode(QListView::Adjust);
     m_thumbList->setMovement(QListView::Snap);
     m_thumbList->setDragDropMode(QAbstractItemView::InternalMove);
     m_thumbList->setDefaultDropAction(Qt::MoveAction);
-    m_thumbList->setSpacing(8);
+    m_thumbList->setSpacing(6);
     m_thumbList->setContextMenuPolicy(Qt::CustomContextMenu);
     tl->addWidget(m_thumbList, 1);
 
@@ -317,7 +526,7 @@ void MainWindow::buildNavigationDock() {
     sl->setContentsMargins(4, 4, 4, 4);
     auto *srow = new QHBoxLayout();
     m_searchInput = new QLineEdit(this);
-    m_btnSearchGo = new QPushButton(QStringLiteral("🔍"));
+    m_btnSearchGo = new QPushButton(QStringLiteral("Go"));
     srow->addWidget(m_searchInput, 1);
     srow->addWidget(m_btnSearchGo);
     m_searchResults = new QListWidget(this);
@@ -342,21 +551,24 @@ void MainWindow::buildNavigationDock() {
 void MainWindow::buildRightStudioDock() {
     m_studioDock = new QDockWidget(this);
     m_studioDock->setAllowedAreas(Qt::RightDockWidgetArea | Qt::LeftDockWidgetArea);
-    m_studioDock->setMinimumWidth(315);
+    m_studioDock->setFeatures(QDockWidget::DockWidgetClosable);
+    m_studioDock->setMinimumWidth(305);
 
     auto *scroll = new QScrollArea(this);
+    scroll->setObjectName(QStringLiteral("dockScroll"));
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     auto *wrap = new QWidget(this);
     wrap->setObjectName(QStringLiteral("panelSurface"));
     auto *vb = new QVBoxLayout(wrap);
-    vb->setContentsMargins(10, 8, 10, 10);
-    vb->setSpacing(10);
+    vb->setContentsMargins(8, 8, 8, 8);
+    vb->setSpacing(8);
 
     // 1. Proprietăți Unelte & Culori
     m_grpProps = new QGroupBox(this);
     auto *pl = new QVBoxLayout(m_grpProps);
     auto *swRow = new QHBoxLayout();
+    swRow->setSpacing(4);
     const QList<QColor> presets = {
         QColor(QStringLiteral("#22c55e")), QColor(QStringLiteral("#facc15")),
         QColor(QStringLiteral("#3b82f6")), QColor(QStringLiteral("#ef4444")),
@@ -364,18 +576,26 @@ void MainWindow::buildRightStudioDock() {
     };
     for (const QColor &c : presets) {
         auto *b = new QPushButton();
-        b->setFixedSize(24, 24);
-        b->setStyleSheet(QStringLiteral("background:%1; border:1px solid #475569; border-radius:4px;").arg(c.name()));
+        b->setFixedSize(22, 22);
+        b->setStyleSheet(QStringLiteral("background:%1; border:1px solid #3A4658; border-radius:3px; min-height:20px; padding:0px;").arg(c.name()));
         connect(b, &QPushButton::clicked, this, [this, c]() {
+            m_activeStrokeColor = c;
+            if (m_dockSwatchBtn) {
+                m_dockSwatchBtn->setStyleSheet(QStringLiteral("background:%1; border:1px solid #3A4658; border-radius:3px; min-height:20px; padding:0px;").arg(c.name()));
+            }
             if (auto *t = currentTab()) t->canvas->setStrokeColor(c);
         });
         swRow->addWidget(b);
     }
     m_btnColorCustom = new QPushButton(QStringLiteral("…"));
-    m_btnColorCustom->setFixedSize(28, 24);
+    m_btnColorCustom->setFixedSize(26, 22);
     connect(m_btnColorCustom, &QPushButton::clicked, this, [this]() {
-        const QColor c = QColorDialog::getColor(QColor(QStringLiteral("#22c55e")), this);
+        const QColor c = QColorDialog::getColor(m_activeStrokeColor, this);
         if (c.isValid()) {
+            m_activeStrokeColor = c;
+            if (m_dockSwatchBtn) {
+                m_dockSwatchBtn->setStyleSheet(QStringLiteral("background:%1; border:1px solid #3A4658; border-radius:3px; min-height:20px; padding:0px;").arg(c.name()));
+            }
             if (auto *t = currentTab()) t->canvas->setStrokeColor(c);
         }
     });
@@ -399,6 +619,7 @@ void MainWindow::buildRightStudioDock() {
     vb->addWidget(m_grpProps);
 
     connect(m_sldWidth, &QSlider::valueChanged, this, [this](int v) {
+        if (m_ctxWidthSpin && m_ctxWidthSpin->value() != v) m_ctxWidthSpin->setValue(v);
         if (auto *t = currentTab()) t->canvas->setStrokeWidth(v);
     });
     connect(m_sldOpacity, &QSlider::valueChanged, this, [this](int v) {
@@ -408,6 +629,7 @@ void MainWindow::buildRightStudioDock() {
     // 2. Mod Vizualizare & Mod Noapte
     m_grpView = new QGroupBox(this);
     auto *vl = new QGridLayout(m_grpView);
+    vl->setSpacing(4);
     m_btnViewSingle = new QPushButton();
     m_btnViewDouble = new QPushButton();
     m_btnViewCont = new QPushButton();
@@ -439,8 +661,9 @@ void MainWindow::buildRightStudioDock() {
     // 3. AI Studio Vizual (Radieră AI, Upscale & Denoise, OCR)
     m_grpAiVisual = new QGroupBox(this);
     auto *avl = new QGridLayout(m_grpAiVisual);
+    avl->setSpacing(4);
     m_btnApplyAiClean = new QPushButton();
-    m_btnApplyAiClean->setObjectName(QStringLiteral("accentBlue"));
+    m_btnApplyAiClean->setObjectName(QStringLiteral("accentAi"));
     m_btnClearAiMask = new QPushButton();
     m_btnAiUpscale = new QPushButton();
     m_btnOcrPage = new QPushButton();
@@ -476,15 +699,17 @@ void MainWindow::buildRightStudioDock() {
     // 4. Asistent AI Document (Traducere, Rezumat, Rescriere, Întreabă PDF)
     m_grpAiDoc = new QGroupBox(this);
     auto *adl = new QVBoxLayout(m_grpAiDoc);
+    adl->setSpacing(5);
     m_aiPromptInput = new QLineEdit(this);
     adl->addWidget(m_aiPromptInput);
 
     auto *ag = new QGridLayout();
+    ag->setSpacing(4);
     m_btnAiTranslate = new QPushButton();
     m_btnAiSummary = new QPushButton();
     m_btnAiRewrite = new QPushButton();
     m_btnAiAsk = new QPushButton();
-    m_btnAiAsk->setObjectName(QStringLiteral("accentGreen"));
+    m_btnAiAsk->setObjectName(QStringLiteral("accentAi"));
     ag->addWidget(m_btnAiTranslate, 0, 0);
     ag->addWidget(m_btnAiSummary, 0, 1);
     ag->addWidget(m_btnAiRewrite, 1, 0);
@@ -493,7 +718,7 @@ void MainWindow::buildRightStudioDock() {
 
     m_aiOutput = new QPlainTextEdit(this);
     m_aiOutput->setReadOnly(true);
-    m_aiOutput->setMinimumHeight(180);
+    m_aiOutput->setMinimumHeight(170);
     adl->addWidget(m_aiOutput, 1);
 
     m_btnCopyAi = new QPushButton();
@@ -512,6 +737,20 @@ void MainWindow::buildRightStudioDock() {
     scroll->setWidget(wrap);
     m_studioDock->setWidget(scroll);
     addDockWidget(Qt::RightDockWidgetArea, m_studioDock);
+}
+
+void MainWindow::syncContextToolInfo() {
+    if (!m_toolGroup || !m_ctxToolIcon || !m_ctxToolName) return;
+    const int id = std::max(0, m_toolGroup->checkedId());
+    static const char *keys[] = {
+        "select", "hand", "highlight", "underline", "pen", "text", "note", "signature", "crop", "aierase"
+    };
+    const QString key = (id >= 0 && id < 10) ? QString::fromLatin1(keys[id]) : QStringLiteral("select");
+    const QString accentHex = m_theme ? m_theme->accent() : QStringLiteral("#22c55e");
+    m_ctxToolIcon->setPixmap(svgIcon(key, accentHex).pixmap(16, 16));
+    if (id >= 0 && id < m_toolButtons.size()) {
+        m_ctxToolName->setText(m_toolButtons[id]->toolTip());
+    }
 }
 
 void MainWindow::retranslateUi() {
@@ -536,12 +775,13 @@ void MainWindow::retranslateUi() {
         SignatureDialog dlg(this);
         if (dlg.exec() == QDialog::Accepted) {
             if (auto *t = currentTab()) t->canvas->setPendingSignature(dlg.selectedSignature());
-            if (m_toolButtons.size() > 7) { m_toolButtons[7]->setChecked(true); }
+            if (m_toolButtons.size() > 7) m_toolButtons[7]->setChecked(true);
             if (auto *t = currentTab()) t->canvas->setToolMode(ToolMode::Signature);
+            syncContextToolInfo();
         }
     });
 
-    m_mDoc = m_menuBar->addMenu(omapdf::i18n("Document și Pagini", "Document and Pages"));
+    m_mDoc = m_menuBar->addMenu(omapdf::i18n("Document", "Document"));
     m_mDoc->addAction(omapdf::i18n("Unește PDF-uri (Merge)…", "Merge PDFs…"), this, &MainWindow::mergePdfsAction);
     m_mDoc->addAction(omapdf::i18n("Extrage interval de pagini…", "Extract Page Range…"), this, &MainWindow::extractPagesAction);
     m_mDoc->addAction(omapdf::i18n("Împarte PDF în fișiere (Split)…", "Split PDF to Files…"), this, &MainWindow::splitPdfAction);
@@ -563,9 +803,9 @@ void MainWindow::retranslateUi() {
 
     m_mHelp = m_menuBar->addMenu(omapdf::i18n("Ajutor", "Help"));
     m_mHelp->addAction(omapdf::i18n("Despre OmaPDF", "About OmaPDF"), [this]() {
-        QMessageBox::about(this, QStringLiteral("OmaPDF v1.0.0"),
-            omapdf::i18n("OmaPDF v1.0.0 — Editor, Organizator & Studio AI PDF nativ (C++20 + Qt6 + qpdf + Poppler + OpenCV + Ollama/Gemini).\nConstruit la nivel OmaTools.",
-               "OmaPDF v1.0.0 — Native C++20 + Qt6 + qpdf + Poppler + OpenCV + AI PDF Studio."));
+        QMessageBox::about(this, QStringLiteral("OmaPDF v1.2.0"),
+            omapdf::i18n("OmaPDF v1.2.0 — Editor, Organizator & Studio AI PDF nativ (C++20 + Qt6 + qpdf + Poppler + OpenCV + Ollama/Gemini).\nDesign Studio identic OmaTools / OmaImage.",
+               "OmaPDF v1.2.0 — Native C++20 + Qt6 + qpdf + Poppler + OpenCV + AI PDF Studio.\nOmaTools / OmaImage Studio Design."));
     });
 
     m_wsRead->setText(omapdf::i18n("CITIRE", "READ"));
@@ -574,6 +814,18 @@ void MainWindow::retranslateUi() {
     m_wsAi->setText(QStringLiteral("AI STUDIO"));
     m_btnLang->setText(currentLang() == Lang::RO ? QStringLiteral("RO ✓ | EN") : QStringLiteral("EN ✓ | RO"));
     m_btnAiSetup->setText(omapdf::i18n("Configurare AI", "AI Setup"));
+
+    m_ctxWidthLbl->setText(omapdf::i18n("Grosime:", "Stroke:"));
+    m_ctxFit->setText(omapdf::i18n("Potrivire", "Fit"));
+    m_stFitBtn->setText(omapdf::i18n("Potrivire", "Fit"));
+
+    m_emptyTitle->setText(omapdf::i18n("Niciun document deschis", "No document open"));
+    m_emptyDesc->setText(omapdf::i18n(
+        "Deschide un PDF pentru a începe sau trage unul aici. V, H și T schimbă uneltele; Ctrl+F găsește; rotița face zoom.",
+        "Open a PDF to start, or drop one here. V, H and T pick tools; Ctrl+F finds; wheel zooms."));
+    m_emptyOpenBtn->setText(omapdf::i18n("Deschide…", "Open…"));
+    m_emptyMergeBtn->setText(omapdf::i18n("Unește PDF-uri…", "Merge PDFs…"));
+    m_emptyAiBtn->setText(omapdf::i18n("AI Studio…", "AI Studio…"));
 
     const QStringList tips = {
         omapdf::i18n("Selectare Text", "Select Text"),
@@ -590,14 +842,15 @@ void MainWindow::retranslateUi() {
     for (int i = 0; i < m_toolButtons.size() && i < tips.size(); ++i) {
         m_toolButtons[i]->setToolTip(tips[i]);
     }
+    syncContextToolInfo();
 
-    m_navDock->setWindowTitle(omapdf::i18n("Navigare și Pagini", "Navigation and Pages"));
+    m_navDock->setWindowTitle(omapdf::i18n("NAVIGARE ȘI PAGINI", "NAVIGATION && PAGES"));
     m_navTabs->setTabText(0, omapdf::i18n("Miniaturi", "Thumbnails"));
     m_navTabs->setTabText(1, omapdf::i18n("Cuprins", "Bookmarks"));
     m_navTabs->setTabText(2, omapdf::i18n("Găsire", "Find"));
     m_searchInput->setPlaceholderText(omapdf::i18n("Găsește text în PDF (Enter)...", "Find text in PDF (Enter)..."));
 
-    m_studioDock->setWindowTitle(omapdf::i18n("Proprietăți și AI Studio", "Properties and AI Studio"));
+    m_studioDock->setWindowTitle(omapdf::i18n("PROPRIETĂȚI && AI STUDIO", "PROPERTIES && AI STUDIO"));
     m_grpProps->setTitle(omapdf::i18n("PROPRIETĂȚI UNELTĂ", "TOOL PROPERTIES"));
     m_lblWidth->setText(omapdf::i18n("Grosime trăsătură / text:", "Stroke / Text size:"));
     m_lblOpacity->setText(omapdf::i18n("Opacitate:", "Opacity:"));
@@ -692,6 +945,7 @@ bool MainWindow::openPdfFile(const QString &path) {
     m_tabs.push_back(tab);
     const int idx = m_docTabs->addTab(tab->scroll, QFileInfo(path).fileName());
     m_docTabs->setCurrentIndex(idx);
+    m_centerStack->setCurrentWidget(m_docTabs);
     refreshLeftPanels();
     refreshRightStatus();
     return true;
@@ -729,7 +983,18 @@ void MainWindow::refreshLeftPanels() {
 
 void MainWindow::refreshRightStatus() {
     auto *t = currentTab();
-    if (!t || !t->doc || t->doc->pageCount() <= 0) {
+    const bool hasDoc = (t && t->doc && t->doc->pageCount() > 0);
+    m_ctxFit->setEnabled(hasDoc);
+    m_ctx100->setEnabled(hasDoc);
+    m_zoomBox->setEnabled(hasDoc);
+    m_ctxPrevPg->setEnabled(hasDoc);
+    m_ctxNextPg->setEnabled(hasDoc);
+    m_ctxRotL->setEnabled(hasDoc);
+    m_ctxRotR->setEnabled(hasDoc);
+    m_stFitBtn->setEnabled(hasDoc);
+    m_st100Btn->setEnabled(hasDoc);
+
+    if (!hasDoc) {
         m_stZoom->setText(QStringLiteral("100%"));
         m_stPage->setText(QStringLiteral("0 / 0"));
         m_stSize->setText(QStringLiteral("—"));
@@ -981,6 +1246,7 @@ void MainWindow::runAiAssistantAction(const QString &mode) {
 void MainWindow::applyLiveTheme() {
     if (!m_theme) return;
     setStyleSheet(omaStudioStyleSheet(m_theme->accent(), m_theme->accentForeground(), m_theme->radius()));
+    syncContextToolInfo();
 }
 
 void MainWindow::closeEvent(QCloseEvent *ev) {

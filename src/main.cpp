@@ -87,6 +87,11 @@ static int runSelfTest(const QString &outDir) {
 
     QElapsedTimer t;
     t.start();
+    omapdf::MainWindow emptyWin;
+    emptyWin.show();
+    QApplication::processEvents();
+    emptyWin.grab().save(outDir + QStringLiteral("/shot_welcome.png"));
+
     omapdf::MainWindow win({samplePdf});
     win.show();
     QApplication::processEvents();
@@ -112,7 +117,7 @@ int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("OmaPDF"));
     app.setOrganizationName(QStringLiteral("OmaTools"));
-    app.setApplicationVersion(QStringLiteral("1.1.0"));
+    app.setApplicationVersion(QStringLiteral("1.2.0"));
     app.setDesktopFileName(QStringLiteral("omapdf"));
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("omapdf")));
 
